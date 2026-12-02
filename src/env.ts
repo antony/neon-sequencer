@@ -1,0 +1,35 @@
+import { defineEnvVars } from '@sveltejs/kit/env';
+
+const optional = (fallback: string) => (value: string | undefined) => value || fallback;
+
+export const variables = defineEnvVars({
+	DATABASE_URL: {
+		description: 'file:./data/app.db (local libSQL file), libsql://<id>.lite.bunnydb.net (Bunny Database) or postgres://...',
+		schema: optional('file:./data/app.db')
+	},
+	DATABASE_AUTH_TOKEN: { description: 'Bunny Database access token (full access)', schema: (value) => value || undefined },
+	// Injected automatically when a Bunny Database is linked to the Magic Containers app; these win if set.
+	BUNNY_DATABASE_URL: { schema: (value) => value || undefined },
+	BUNNY_DATABASE_AUTH_TOKEN: { schema: (value) => value || undefined },
+	LIVE_POLL_MS: { description: 'How often live-update streams check the database for changes', schema: (value) => Number(value || 1500) },
+	STORAGE_DRIVER: {
+		description: '"local" disk, "bunny" (Bunny Storage S3 API) or "s3" (any S3-compatible store)',
+		schema: (value) => {
+			const v = value || 'local';
+			if (v !== 'local' && v !== 's3' && v !== 'bunny') throw new Error('STORAGE_DRIVER must be "local", "bunny" or "s3"');
+			return v as 'local' | 's3' | 'bunny';
+		}
+	},
+	BUNNY_STORAGE_ZONE: { description: 'Storage zone name (created with S3 compatibility on)', schema: optional('') },
+	BUNNY_STORAGE_REGION: { description: 'Storage zone main region code: de, uk, se, ny, la, sg, syd or jh', schema: optional('') },
+	BUNNY_STORAGE_PASSWORD: { description: 'Storage zone password (read/write)', schema: (value) => value || undefined },
+	STORAGE_DIR: { description: 'Folder for sample files when STORAGE_DRIVER=local', schema: optional('./data/blobs') },
+	S3_BUCKET: { schema: optional('') },
+	S3_REGION: { schema: optional('auto') },
+	S3_ENDPOINT: { schema: (value) => value || undefined },
+	S3_ACCESS_KEY_ID: { schema: (value) => value || undefined },
+	S3_SECRET_ACCESS_KEY: { schema: (value) => value || undefined },
+	ANTHROPIC_API_KEY: { description: 'Claude API key for the in-app assistant', schema: (value) => value || undefined },
+	ANTHROPIC_MODEL: { schema: optional('claude-opus-5-5') },
+	MAX_SAMPLE_BYTES: { schema: (value) => Number(value || 50 * 1024 * 1024) }
+});
