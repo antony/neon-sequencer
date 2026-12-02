@@ -1,6 +1,7 @@
 # Build the image, push it to GitHub Container Registry, then point the Magic Containers app at it.
 # Repo settings needed:
 #   variables.BUNNY_APP_ID   - Magic Containers app ID
+#   variables.BUNNY_CONTAINER_NAME - name of the container inside that app (defaults to "app")
 #   secrets.BUNNY_API_KEY    - bunny.net account API key (sub-user keys are not supported)
 # If the GHCR package is private, add a GitHub registry credential in
 # Magic Containers > Image Registries (classic PAT with read:packages).
@@ -53,5 +54,5 @@ jobs:
         with:
           app_id: ${{ vars.BUNNY_APP_ID }}
           api_key: ${{ secrets.BUNNY_API_KEY }}
-          container: app
+          container: ${{ vars.BUNNY_CONTAINER_NAME || 'app' }}
           image_tag: ${{ github.sha }}

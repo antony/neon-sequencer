@@ -76,6 +76,7 @@ pnpm check:bunny
 
 The repo needs:
 - a variable `BUNNY_APP_ID`
+- a variable `BUNNY_CONTAINER_NAME`, the name of the container inside the app (defaults to `app`)
 - a secret `BUNNY_API_KEY` (account API key)
 
 If the GHCR package is private, also add a GitHub registry credential under Magic Containers > Image Registries.
