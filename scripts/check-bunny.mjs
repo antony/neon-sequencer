@@ -1,7 +1,9 @@
-// Checks the production connections using the same settings as the app.
+// Checks the database and sample storage using the same settings as the app.
 // Usage: node --env-file=.env scripts/check-bunny.mjs   (or: pnpm check:bunny)
 import { createClient } from '@libsql/client';
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 
 const env = process.env;
 let failed = false;
@@ -26,7 +28,18 @@ else {
 }
 
 console.log('Storage');
-if ((env.STORAGE_DRIVER || 'local') === 'local') ok('STORAGE_DRIVER=local, nothing to check');
+if ((env.STORAGE_DRIVER || 'local') === 'local') {
+	const dir = resolve(env.STORAGE_DIR || './data/blobs');
+	try {
+		await mkdir(dir, { recursive: true });
+		const probe = join(dir, `.check-${process.pid}`);
+		await writeFile(probe, 'ok');
+		await rm(probe);
+		ok(`local storage at ${dir} is writable`);
+	} catch (e) {
+		fail(`local storage at ${dir} is not writable`, e);
+	}
+}
 else {
 	const bunny = env.STORAGE_DRIVER === 'bunny';
 	const region = bunny ? env.BUNNY_STORAGE_REGION : env.S3_REGION;

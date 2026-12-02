@@ -37,7 +37,7 @@ For Claude Desktop, use `mcp-remote` (snippet shown in Settings).
 | Concern | Local | Production | Where |
 |---|---|---|---|
 | Database | libSQL file (`file:./data/app.db`) | Bunny Database (`libsql://...`); Postgres also supported | `src/lib/server/db` (Kysely, portable migrations run on startup) |
-| Sample storage | Local disk | Bunny Storage S3 API (`STORAGE_DRIVER=bunny`) or any S3 store | `src/lib/server/storage.ts` |
+| Sample storage | Local disk | Magic Containers persistent volume at `/samples` (S3 or Bunny Storage also supported) | `src/lib/server/storage.ts` |
 | Live events | In-memory | In-memory on each instance, plus database polling across instances | `src/routes/api/projects/[id]/events` |
 | Hosting | `pnpm dev` | Bunny Magic Containers (Docker, linux/amd64) | `Dockerfile`, `.github/workflows/deploy.yml` |
 
@@ -48,23 +48,20 @@ For Claude Desktop, use `mcp-remote` (snippet shown in Settings).
 
 ## Deploying to Bunny
 
-Production runs as a Docker container on **Magic Containers**, with **Bunny Database** (libSQL) and **Bunny Storage** (S3 API). All three settings live in env vars, listed in `.env.example`.
+Production runs as a Docker container on **Magic Containers**, with **Bunny Database** (libSQL) and samples on a **persistent volume** mounted at `/samples`. Settings live in env vars, listed in `.env.example`.
 
 ### One-off setup in the Bunny dashboard
-1. **Storage**: create a storage zone with **S3 compatibility switched on**. It can only be enabled when a zone is created. Note the zone name, main region code (`de`, `uk`, `se`, `ny`, `la`, `sg`, `syd`, `jh`) and password.
+1. **Samples**: on the Magic Containers app, add a persistent volume mounted at `/samples`. The image already stores samples there.
 2. **Database**: create a database. Under Access, generate a full-access token.
 3. **Magic Containers**: create an app from the image `ghcr.io/<owner>/<repo>:<tag>`:
    - Endpoint: CDN, container port **3000**
-   - Health checks: Readiness and Liveness, HTTP GET `/healthz` on port 3000
+   - Health checks: Readiness and Liveness, HTTP GET `/healthz` on port 3000. It returns 503 if the database is unreachable or `/samples` isn't writable.
    - Environment variables:
      ```
      ORIGIN=https://<your public hostname>
-     STORAGE_DRIVER=bunny
-     BUNNY_STORAGE_ZONE=...
-     BUNNY_STORAGE_REGION=...
-     BUNNY_STORAGE_PASSWORD=...
      ANTHROPIC_API_KEY=...
      ```
+   - Scaling: **min and max replicas 1, in one region**. See "Persistent volume limits" below.
    - Database: link the database to the app, which injects `BUNNY_DATABASE_URL` and `BUNNY_DATABASE_AUTH_TOKEN`. Or set `DATABASE_URL` and `DATABASE_AUTH_TOKEN` yourself.
    - The schema migrates itself on first start.
 
@@ -83,15 +80,21 @@ The repo needs:
 
 If the GHCR package is private, also add a GitHub registry credential under Magic Containers > Image Registries.
 
+### Persistent volume limits
+Bunny gives each pod its own volume, tied to one region and not shared. So with samples on the volume:
+- Run **exactly one instance in one region**. A second instance would start with an empty `/samples`, and samples uploaded through one instance would be missing on the other.
+- Volumes have **no automatic backups**. Copy `/samples` off the container yourself if the samples matter.
+- Throughput is 10 MB/s per volume. That's fine for samples, but bulk imports will be slower.
+
 ### Running more than one instance
-The app is safe to scale out:
+To scale out later, move samples to shared object storage. `STORAGE_DRIVER=bunny` (a Bunny Storage zone created with S3 on) or `STORAGE_DRIVER=s3` work without code changes. Then:
 - Sessions, projects and samples live in the database and storage.
 - Live updates reach every instance by polling the project version (`LIVE_POLL_MS`, default 1.5s).
 
 The in-app assistant keeps its HTTP response alive while Claude works, so Bunny's 60-second header timeout doesn't cut long replies short.
 
 ### Things to know
-- Bunny Database and the Storage S3 API are in **public preview**, so expect changes.
+- Bunny Database is in **public preview**, so expect changes.
 - Bunny Database's public-preview limit is 1 GB per database.
 - I haven't tested the app against real Bunny services yet. Run `pnpm check:bunny` first.
 - The Docker build installs pnpm from the npm registry tarball, verified against its SHA-512, because `npm install -g` fails inside `node:26` images.

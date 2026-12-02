@@ -38,10 +38,17 @@ ENV NODE_ENV=production \
     PROTOCOL_HEADER=x-forwarded-proto \
     ADDRESS_HEADER=x-real-ip \
     # give in-flight requests time to finish within Bunny's 30s shutdown grace period
-    SHUTDOWN_TIMEOUT=25
+    SHUTDOWN_TIMEOUT=25 \
+    # samples live on the Magic Containers persistent volume mounted at /samples
+    STORAGE_DRIVER=local \
+    STORAGE_DIR=/samples
+RUN mkdir -p /samples && chown node:node /samples
 COPY --from=build --chown=node:node /app/package.json ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/build ./build
-USER node
+# Starts as root only to hand a root-owned volume at /samples to the node user, then drops
+# privileges (see scripts/docker-entrypoint.sh). If /samples still isn't writable, /healthz says so.
+COPY --chmod=755 scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 EXPOSE 3000
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["node", "build"]

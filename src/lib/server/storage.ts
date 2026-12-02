@@ -11,6 +11,8 @@ export interface BlobStore {
 	put(key: string, data: Uint8Array, contentType: string): Promise<void>;
 	get(key: string): Promise<Uint8Array | null>;
 	delete(key: string): Promise<void>;
+	/** Throws if the store can't be written to (used by /healthz). */
+	check?(): Promise<void>;
 }
 
 class LocalBlobStore implements BlobStore {
@@ -35,6 +37,16 @@ class LocalBlobStore implements BlobStore {
 	}
 	async delete(key: string) {
 		await rm(this.pathFor(key), { force: true });
+	}
+	async check() {
+		const probe = this.pathFor(`.healthcheck-${process.pid}`);
+		try {
+			await mkdir(this.root, { recursive: true });
+			await writeFile(probe, 'ok');
+			await rm(probe, { force: true });
+		} catch (e) {
+			throw new Error(`Sample storage at ${this.root} is not writable: ${e instanceof Error ? e.message : String(e)}`);
+		}
 	}
 }
 
