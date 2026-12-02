@@ -20,6 +20,11 @@ Open http://localhost:5173, register an account and create a project.
   - to Claude via the Claude API for the in-app prompt box (`src/lib/server/assistant.ts`)
 - **Live updates**: every change is versioned and broadcast over server-sent events, so edits made from Claude appear in the open editor immediately.
 - **Audio** (`src/lib/audio/engine.ts`): Tone.js playback with synth presets, built-in synthesized drums, and imported samples.
+- **Online samples** (`src/lib/server/online-samples.ts`, `src/lib/server/providers/freesound.ts`): search Freesound from the Samples panel or let Claude do it (`search_online_samples`, `add_online_sample`). Searches use the song as context: loops are matched to its tempo, and optionally to the key estimated from its notes. Every online sample keeps its author, licence and link, and `/api/projects/<id>/credits` lists what a song needs to credit.
+- **Connections** (Settings): per-user accounts for sample providers. Credentials are encrypted at rest. Freesound works three ways:
+  - the app's own API key: search plus 128 kbps MP3 previews for everyone
+  - a user's own API key
+  - "Connect account" (OAuth with PKCE): original-quality files
 - **Hum a melody** (`src/lib/audio/mic.ts`, `src/lib/audio/pitch.ts`): record the mic with a count-in, detect pitch in the browser (YIN), split and quantize to notes on the song grid, then add them to a track or hand them to Claude as a starting point. Unit tests: `pnpm test`.
 
 ## Connect Claude via MCP
@@ -60,7 +65,11 @@ Production runs as a Docker container on **Magic Containers**, with **Bunny Data
      ```
      ORIGIN=https://<your public hostname>
      ANTHROPIC_API_KEY=...
+     CONNECTIONS_SECRET=<long random string>
+     FREESOUND_API_KEY=...
+     FREESOUND_CLIENT_ID=...
      ```
+   - On Freesound, set the API credential's callback URL to `https://<your public hostname>/settings/connections/freesound/callback`.
    - Database: link the database to the app, which injects `BUNNY_DATABASE_URL` and `BUNNY_DATABASE_AUTH_TOKEN`. Or set `DATABASE_URL` and `DATABASE_AUTH_TOKEN` yourself.
    - The schema migrates itself on first start.
 
@@ -91,6 +100,7 @@ The in-app assistant keeps its HTTP response alive while Claude works, so Bunny'
 
 ### Things to know
 - Bunny Database is in **public preview**, so expect changes.
+- The Freesound API is free for **non-commercial** use only. A commercial product needs an agreement with Freesound. Its limits are 60 requests a minute and 2,000 a day, and original downloads 30 a minute and 500 a day.
 - Bunny Database's public-preview limit is 1 GB per database.
 - I haven't tested the app against real Bunny services yet. Run `pnpm check:bunny` first.
 - The Docker build installs pnpm from the npm registry tarball, verified against its SHA-512, because `npm install -g` fails inside `node:26` images.

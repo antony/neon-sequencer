@@ -74,5 +74,30 @@ export const migrations: Record<string, Migration> = {
 				await db.schema.alterTable('projects').dropColumn(col).execute();
 			}
 		}
+	},
+	'003_connections_and_sample_sources': {
+		async up(db: Kysely<any>) {
+			await db.schema
+				.createTable('connections')
+				.addColumn('id', 'text', (c) => c.primaryKey())
+				.addColumn('user_id', 'text', (c) => c.notNull().references('users.id').onDelete('cascade'))
+				.addColumn('provider', 'text', (c) => c.notNull())
+				.addColumn('auth_type', 'text', (c) => c.notNull())
+				.addColumn('credentials', 'text', (c) => c.notNull())
+				.addColumn('account_name', 'text')
+				.addColumn('created_at', 'text', (c) => c.notNull())
+				.addColumn('updated_at', 'text', (c) => c.notNull())
+				.execute();
+			await db.schema.createIndex('connections_user_provider_idx').on('connections').columns(['user_id', 'provider']).unique().execute();
+			for (const col of ['source', 'source_id', 'source_url', 'license', 'author', 'quality']) {
+				await db.schema.alterTable('samples').addColumn(col, 'text').execute();
+			}
+		},
+		async down(db: Kysely<any>) {
+			for (const col of ['source', 'source_id', 'source_url', 'license', 'author', 'quality']) {
+				await db.schema.alterTable('samples').dropColumn(col).execute();
+			}
+			await db.schema.dropTable('connections').execute();
+		}
 	}
 };

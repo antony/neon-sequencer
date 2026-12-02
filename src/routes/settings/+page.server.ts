@@ -1,10 +1,12 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { createApiToken, listApiTokens, revokeApiToken } from '#lib/server/auth.ts';
+import { listConnections } from '#lib/server/connections.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	if (!locals.user) redirect(303, '/login');
-	return { tokens: await listApiTokens(locals.user.id) };
+	const [tokens, connections] = await Promise.all([listApiTokens(locals.user.id), listConnections(locals.user.id)]);
+	return { tokens, connections };
 };
 
 export const actions = {

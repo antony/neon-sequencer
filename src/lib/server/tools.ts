@@ -15,6 +15,8 @@ import { DRUM_LANES, midiToName, toMidi } from '#lib/song/music.ts';
 import { createProject, getProject, listProjects, mutateSong } from './projects';
 import { listSamples, sampleExists } from './samples';
 import { emptySong } from '#lib/song/schema.ts';
+import { addOnlineSample, projectCredits, searchOnline } from './online-samples';
+import { estimateKey } from '#lib/song/analysis.ts';
 
 /**
  * One set of song-editing tools, exposed two ways:
@@ -438,6 +440,73 @@ Replaces existing notes on the given lanes within the written range unless mode 
 			);
 			return changed(p);
 		}
+	}),
+
+	defineTool({
+		name: 'search_online_samples',
+		description: `Search Freesound (600k+ Creative Commons sounds) for samples that fit the song.
+kind "one-shot" for single hits (kick, snare, stab, vocal chop); "loop" for loops (with projectId, filtered to the song's tempo).
+Use short, concrete queries: "808 kick", "vinyl crackle", "rhodes chord", "lofi drum loop". Set matchKey for melodic loops.
+licence "commercial" excludes NonCommercial sounds; "cc0" needs no credit at all.
+Results include id, name, author, licence, duration, bpm, key and a preview URL. Then call add_online_sample to put one in the library.`,
+		inputSchema: z.object({
+			query: z.string(),
+			kind: z.enum(['one-shot', 'loop', 'any']).optional(),
+			projectId: projectId.optional(),
+			matchTempo: z.boolean().optional().describe('loops only, default true when projectId is given'),
+			matchKey: z.boolean().optional().describe("filter to the song's estimated key, default false"),
+			licence: z.enum(['any', 'commercial', 'cc0']).optional(),
+			maxDuration: z.number().positive().optional().describe('seconds'),
+			page: z.number().int().min(1).optional()
+		}),
+		run: async (ctx, input) => {
+			const r = await searchOnline(ctx.userId, { ...input, pageSize: 12 });
+			return {
+				context: r.context,
+				addsAs: r.quality,
+				total: r.total,
+				hasMore: r.hasMore,
+				results: r.results.map((x) => ({
+					id: x.id,
+					name: x.name,
+					author: x.author,
+					licence: x.licence,
+					duration: Math.round(x.duration * 100) / 100,
+					bpm: x.bpm,
+					key: x.key,
+					loopable: x.loopable,
+					tags: x.tags.slice(0, 8)
+				}))
+			};
+		}
+	}),
+
+	defineTool({
+		name: 'add_online_sample',
+		description:
+			"Download a sound found with search_online_samples into the user's sample library (original quality if their Freesound account is connected, otherwise the MP3 preview). Returns the sampleId to use with assign_sample.",
+		inputSchema: z.object({ id: z.string().describe('Freesound sound id'), provider: z.enum(['freesound']).optional() }),
+		run: async (ctx, { id, provider }) => {
+			const s = await addOnlineSample(ctx.userId, provider ?? 'freesound', id);
+			return { sampleId: s.id, name: s.name, quality: s.source?.quality, licence: s.source?.licence, author: s.source?.author };
+		}
+	}),
+
+	defineTool({
+		name: 'get_song_analysis',
+		description: "The song's tempo and estimated key (from its pitched notes), to choose fitting samples.",
+		inputSchema: z.object({ projectId }),
+		run: async (ctx, { projectId }) => {
+			const { song } = await getProject(ctx.userId, projectId);
+			return { bpm: song.bpm, timeSignature: song.timeSignature, key: estimateKey(song) };
+		}
+	}),
+
+	defineTool({
+		name: 'get_credits',
+		description: 'Credits (author, licence, link) for every online sample used in the song, and whether it is safe for commercial release.',
+		inputSchema: z.object({ projectId }),
+		run: async (ctx, { projectId }) => projectCredits(ctx.userId, projectId)
 	})
 ];
 
@@ -454,5 +523,8 @@ You compose by calling tools that edit the song; you cannot produce raw audio.
 - Drums use the General MIDI map; prefer write_drum_pattern with step strings for beats.
 - Build songs in layers: settings (bpm, length) -> drums -> bass -> chords/pads -> lead. Keep parts in the same key.
 - Check the current song with get_song before editing an existing project, and reuse existing track ids.
-- If the user has a sample library, search it with list_samples and assign fitting samples; otherwise built-in synths are fine.
+- Prefer real samples over the built-in synths where they suit the genre. Check the user's library first (list_samples).
+  If nothing fits, use search_online_samples (pass projectId so loops match the tempo), pick the best match,
+  add_online_sample it, then assign_sample it to a drum lane or a sampler track. Say what you picked and its licence.
+- Mention when a chosen sound is "Attribution" (needs credit) or "NonCommercial" (not for release).
 - Keep replies short: say what you made and suggest one or two tweaks.`;

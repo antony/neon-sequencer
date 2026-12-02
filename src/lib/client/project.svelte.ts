@@ -16,6 +16,18 @@ export interface Sample {
 	tags: string[];
 	contentType: string;
 	size: number;
+	/** set for samples added from an online provider such as Freesound */
+	source?: SampleSource | null;
+}
+
+export interface SampleSource {
+	provider: string;
+	id: string;
+	url: string | null;
+	licence: string | null;
+	author: string | null;
+	/** 'original' or 'preview' (128 kbps MP3) */
+	quality: string | null;
 }
 
 export type SongSource = 'editor' | 'mcp' | 'assistant';

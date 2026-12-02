@@ -31,6 +31,14 @@ export const variables = defineEnvVars({
 	S3_ENDPOINT: { schema: (value) => value || undefined },
 	S3_ACCESS_KEY_ID: { schema: (value) => value || undefined },
 	S3_SECRET_ACCESS_KEY: { schema: (value) => value || undefined },
+	CONNECTIONS_SECRET: {
+		description: 'Secret used to encrypt connected-account credentials at rest. Required in production; any long random string.',
+		schema: (value) => value || undefined
+	},
+	FREESOUND_API_KEY: { description: 'App-wide Freesound API key: search and MP3 previews for everyone', schema: (value) => value || undefined },
+	FREESOUND_CLIENT_ID: { description: 'Freesound OAuth client ID: lets users connect their account for original-quality downloads', schema: (value) => value || undefined },
+	FREESOUND_CLIENT_SECRET: { description: 'Optional: Freesound treats apps as public clients (PKCE)', schema: (value) => value || undefined },
+	FREESOUND_API_URL: { description: 'Testing only: override the Freesound API base URL', schema: (value) => value || undefined },
 	ANTHROPIC_API_KEY: { description: 'Claude API key for the in-app assistant', schema: (value) => value || undefined },
 	ANTHROPIC_MODEL: { schema: optional('claude-opus-5-5') },
 	MAX_SAMPLE_BYTES: { schema: (value) => Number(value || 50 * 1024 * 1024) }

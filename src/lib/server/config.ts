@@ -26,6 +26,14 @@ export const config = {
 		accessKeyId: env.S3_ACCESS_KEY_ID,
 		secretAccessKey: env.S3_SECRET_ACCESS_KEY
 	},
+	connectionsSecret: env.CONNECTIONS_SECRET,
+	freesound: {
+		apiKey: env.FREESOUND_API_KEY,
+		clientId: env.FREESOUND_CLIENT_ID,
+		clientSecret: env.FREESOUND_CLIENT_SECRET,
+		/** testing only: point at a mock Freesound */
+		apiUrl: env.FREESOUND_API_URL
+	},
 	anthropicApiKey: env.ANTHROPIC_API_KEY,
 	anthropicModel: env.ANTHROPIC_MODEL,
 	maxSampleBytes: env.MAX_SAMPLE_BYTES

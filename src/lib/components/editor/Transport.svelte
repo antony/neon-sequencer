@@ -63,6 +63,17 @@
 		location.href = href;
 	}
 
+	async function openCredits(e: MouseEvent) {
+		if (!store.dirty) return;
+		// Open the tab now (popup blockers), then load it once pending edits are saved.
+		e.preventDefault();
+		const href = (e.currentTarget as HTMLAnchorElement).href;
+		const tab = window.open('', '_blank');
+		await store.flush();
+		if (tab) tab.location.href = href;
+		else window.open(href, '_blank', 'noopener');
+	}
+
 	async function importFile(event: Event & { currentTarget: HTMLInputElement }) {
 		const file = event.currentTarget.files?.[0];
 		event.currentTarget.value = '';
@@ -161,6 +172,14 @@
 			href="/api/projects/{store.id}/export?format=yaml"
 			download
 			onclick={(e) => exportFile(e, `/api/projects/${store.id}/export?format=yaml`)}>Export YAML</a
+		>
+		<a
+			class="btn btn-sm"
+			href="/api/projects/{store.id}/credits?format=text"
+			target="_blank"
+			rel="noopener"
+			title="Authors and licences of online samples used in this song"
+			onclick={openCredits}>Credits<span class="visually-hidden"> (opens in a new tab)</span></a
 		>
 		<button class="btn btn-sm" onclick={() => fileInput?.click()}>Import</button>
 		<input

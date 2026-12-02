@@ -62,6 +62,25 @@ export interface SamplesTable {
 	size: number;
 	storage_key: string;
 	created_at: string;
+	/** where an online sample came from, e.g. "freesound" (null for uploads) */
+	source: string | null;
+	source_id: string | null;
+	source_url: string | null;
+	license: string | null;
+	author: string | null;
+	/** "original" or "preview" for online samples */
+	quality: string | null;
+}
+
+export interface ConnectionsTable {
+	id: string;
+	user_id: string;
+	provider: string;
+	auth_type: string; // 'oauth' | 'api_key'
+	credentials: string; // AES-256-GCM encrypted JSON
+	account_name: string | null;
+	created_at: string;
+	updated_at: string;
 }
 
 export interface Database {
@@ -70,6 +89,7 @@ export interface Database {
 	api_tokens: ApiTokensTable;
 	projects: ProjectsTable;
 	samples: SamplesTable;
+	connections: ConnectionsTable;
 }
 
 async function createDb(): Promise<Kysely<Database>> {
