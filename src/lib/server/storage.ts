@@ -1,10 +1,14 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { config } from './config';
+import { BunnyStorage } from './bunny-storage';
 
 /**
- * Blob storage abstraction for sample audio. Local disk in development; Bunny Storage
- * (STORAGE_DRIVER=bunny) or any other S3-compatible store (STORAGE_DRIVER=s3) in production.
+ * Blob storage abstraction for sample audio:
+ *   local  - a folder on disk (development)
+ *   bunny  - a Bunny storage zone via its HTTP API; picked automatically when a zone is
+ *            attached to the Magic Containers app (it injects STORAGE_ZONE etc.)
+ *   s3     - any S3-compatible store
  * Samples stay private: the app streams them to signed-in owners via /api/samples/[id].
  */
 export interface BlobStore {
@@ -92,15 +96,19 @@ class S3BlobStore implements BlobStore {
 
 let store: BlobStore | undefined;
 export function getBlobStore(): BlobStore {
-	if (!store) {
-		if (config.storageDriver === 'local') store = new LocalBlobStore();
-		else {
-			const missing = Object.entries({ bucket: config.s3.bucket, region: config.s3.region, accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey })
-				.filter(([, v]) => !v)
-				.map(([k]) => k);
-			if (missing.length) throw new Error(`Storage is set to ${config.storageDriver} but these settings are missing: ${missing.join(', ')}`);
-			store = new S3BlobStore();
-		}
+	if (store) return store;
+	if (config.storageDriver === 'local') {
+		store = new LocalBlobStore();
+	} else if (config.storageDriver === 'bunny') {
+		const { zone, accessKey, hostname } = config.bunnyStorage;
+		if (!zone || !accessKey) throw new Error('Storage is set to bunny but STORAGE_ZONE or STORAGE_ACCESS_KEY is missing');
+		store = new BunnyStorage({ zone, accessKey, hostname });
+	} else {
+		const missing = Object.entries({ bucket: config.s3.bucket, region: config.s3.region, accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey })
+			.filter(([, v]) => !v)
+			.map(([k]) => k);
+		if (missing.length) throw new Error(`Storage is set to s3 but these settings are missing: ${missing.join(', ')}`);
+		store = new S3BlobStore();
 	}
 	return store;
 }

@@ -13,16 +13,18 @@ export const variables = defineEnvVars({
 	BUNNY_DATABASE_AUTH_TOKEN: { schema: (value) => value || undefined },
 	LIVE_POLL_MS: { description: 'How often live-update streams check the database for changes', schema: (value) => Number(value || 1500) },
 	STORAGE_DRIVER: {
-		description: '"local" disk, "bunny" (Bunny Storage S3 API) or "s3" (any S3-compatible store)',
+		description: '"local" disk, "bunny" (Bunny Storage HTTP API) or "s3" (any S3-compatible store). Defaults to "bunny" when a storage zone is attached, otherwise "local".',
 		schema: (value) => {
-			const v = value || 'local';
-			if (v !== 'local' && v !== 's3' && v !== 'bunny') throw new Error('STORAGE_DRIVER must be "local", "bunny" or "s3"');
-			return v as 'local' | 's3' | 'bunny';
+			if (!value) return undefined;
+			if (value !== 'local' && value !== 's3' && value !== 'bunny') throw new Error('STORAGE_DRIVER must be "local", "bunny" or "s3"');
+			return value as 'local' | 's3' | 'bunny';
 		}
 	},
-	BUNNY_STORAGE_ZONE: { description: 'Storage zone name (created with S3 compatibility on)', schema: optional('') },
-	BUNNY_STORAGE_REGION: { description: 'Storage zone main region code: de, uk, se, ny, la, sg, syd or jh', schema: optional('') },
-	BUNNY_STORAGE_PASSWORD: { description: 'Storage zone password (read/write)', schema: (value) => value || undefined },
+	// Injected by Magic Containers when a storage zone is attached to the app.
+	STORAGE_ZONE: { description: 'Bunny storage zone name', schema: (value) => value || undefined },
+	STORAGE_ACCESS_KEY: { description: 'Bunny storage zone password (read/write)', schema: (value) => value || undefined },
+	STORAGE_HOSTNAME: { description: 'Bunny storage API hostname, e.g. uk.storage.bunnycdn.com', schema: (value) => value || undefined },
+	STORAGE_REGION: { description: 'Bunny storage zone main region code', schema: (value) => value || undefined },
 	STORAGE_DIR: { description: 'Folder for sample files when STORAGE_DRIVER=local', schema: optional('./data/blobs') },
 	S3_BUCKET: { schema: optional('') },
 	S3_REGION: { schema: optional('auto') },
