@@ -1,7 +1,8 @@
 import * as Tone from 'tone';
 import type { Instrument, Song, Track } from '#lib/song/schema.ts';
 import { songLengthBeats } from '#lib/song/schema.ts';
-import { midiToFreq, midiToName } from '#lib/song/music.ts';
+import { midiToFreq } from '#lib/song/music.ts';
+import { LIMITS, VoiceLimiter, oneShotLength, type PlayingVoice } from './voices.ts';
 
 /**
  * Browser playback engine built on Tone.js.
@@ -11,6 +12,8 @@ import { midiToFreq, midiToName } from '#lib/song/music.ts';
 
 type Voice = {
 	trigger: (pitch: number, time: number, durationSec: number, velocity: number) => void;
+	/** stop anything still ringing (pause/stop) */
+	silence: (at: number) => void;
 	dispose: () => void;
 };
 
@@ -27,12 +30,52 @@ type Channel = {
 
 const sampleUrl = (id: string) => `/api/samples/${id}`;
 
+/**
+ * Decoded samples, shared by every track that uses them and kept for the page's lifetime.
+ * Very long recordings are trimmed: decoded audio costs ~10 MB per stereo minute.
+ */
+const bufferCache = new Map<string, Promise<Tone.ToneAudioBuffer>>();
+function loadSample(id: string): Promise<Tone.ToneAudioBuffer> {
+	let p = bufferCache.get(id);
+	if (!p) {
+		p = Tone.ToneAudioBuffer.fromUrl(sampleUrl(id)).then((b) => (b.duration > LIMITS.maxSampleSec ? b.slice(0, LIMITS.maxSampleSec) : b));
+		p.catch(() => bufferCache.delete(id)); // allow a retry after a failed load
+		bufferCache.set(id, p);
+	}
+	return p;
+}
+
+/** Play a buffer once through `out`; returns a handle the voice limiter can stop. */
+function playBuffer(
+	buffer: Tone.ToneAudioBuffer,
+	out: Tone.ToneAudioNode,
+	t: number,
+	o: { rate?: number; gain: number; sustain?: boolean; noteSec?: number }
+): PlayingVoice {
+	const rate = o.rate ?? 1;
+	const len = oneShotLength(buffer.duration, rate, { sustain: o.sustain, noteSec: o.noteSec });
+	const src = new Tone.ToneBufferSource({ url: buffer, playbackRate: rate, fadeIn: 0.002, fadeOut: 0.03 }).connect(out);
+	src.onended = () => src.dispose();
+	src.start(t, 0, len, o.gain);
+	return {
+		end: t + len,
+		stop: (at) => {
+			try {
+				src.stop(Math.max(at, Tone.now()));
+			} catch {
+				// already stopped
+			}
+		}
+	};
+}
+
 function synthVoice(inst: Extract<Instrument, { type: 'synth' }>, out: Tone.ToneAudioNode): Voice {
 	const env = {
 		attack: inst.attack,
 		decay: inst.decay,
 		sustain: inst.sustain,
-		release: inst.release
+		// long releases on fast notes stack up voices; the song format allows 10s, cap it
+		release: inst.release === undefined ? undefined : Math.min(inst.release, LIMITS.maxReleaseSec)
 	};
 	const clean = <T extends object>(o: T) =>
 		Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
@@ -89,12 +132,13 @@ function synthVoice(inst: Extract<Instrument, { type: 'synth' }>, out: Tone.Tone
 				envelope: { attack: 0.01, decay: 0.2, sustain: 0.6, release: 0.4, ...clean(env) }
 			});
 	}
-	synth.maxPolyphony = 24;
+	synth.maxPolyphony = LIMITS.synthVoices;
 	const filter = new Tone.Filter(filterHz, 'lowpass');
 	synth.chain(filter, out);
 	synth.volume.value = -8;
 	return {
 		trigger: (pitch, time, dur, vel) => synth.triggerAttackRelease(midiToFreq(pitch), dur, time, vel),
+		silence: (at) => synth.releaseAll(at),
 		dispose: () => {
 			synth.dispose();
 			filter.dispose();
@@ -106,12 +150,12 @@ function synthVoice(inst: Extract<Instrument, { type: 'synth' }>, out: Tone.Tone
 function synthDrum(pitch: number, out: Tone.ToneAudioNode): Voice {
 	if (pitch === 36 || pitch === 35) {
 		const k = new Tone.MembraneSynth({ pitchDecay: 0.04, octaves: 6, envelope: { attack: 0.001, decay: 0.4, sustain: 0 } }).connect(out);
-		return { trigger: (_, t, _d, v) => k.triggerAttackRelease('C1', 0.4, t, v), dispose: () => k.dispose() };
+		return { trigger: (_, t, _d, v) => k.triggerAttackRelease('C1', 0.4, t, v), silence: () => {}, dispose: () => k.dispose() };
 	}
 	if ([41, 43, 45, 47, 48, 50].includes(pitch)) {
 		const tom = new Tone.MembraneSynth({ pitchDecay: 0.05, octaves: 3, envelope: { attack: 0.001, decay: 0.3, sustain: 0 } }).connect(out);
 		const note = pitch >= 50 ? 'A2' : pitch >= 47 ? 'E2' : 'A1';
-		return { trigger: (_, t, _d, v) => tom.triggerAttackRelease(note, 0.3, t, v), dispose: () => tom.dispose() };
+		return { trigger: (_, t, _d, v) => tom.triggerAttackRelease(note, 0.3, t, v), silence: () => {}, dispose: () => tom.dispose() };
 	}
 	if ([42, 44, 46, 49, 51, 70].includes(pitch)) {
 		const open = pitch === 46 || pitch === 49 || pitch === 51;
@@ -121,17 +165,17 @@ function synthDrum(pitch: number, out: Tone.ToneAudioNode): Voice {
 			envelope: { attack: 0.001, decay: open ? (pitch === 49 ? 1.2 : 0.35) : 0.05, sustain: 0 }
 		}).connect(hp);
 		noise.volume.value = pitch === 70 ? -14 : -10;
-		return { trigger: (_, t, _d, v) => noise.triggerAttackRelease(0.05, t, v), dispose: () => (noise.dispose(), hp.dispose()) };
+		return { trigger: (_, t, _d, v) => noise.triggerAttackRelease(0.05, t, v), silence: () => {}, dispose: () => (noise.dispose(), hp.dispose()) };
 	}
 	if (pitch === 39) {
 		const bp = new Tone.Filter(1500, 'bandpass').connect(out);
 		const clap = new Tone.NoiseSynth({ envelope: { attack: 0.001, decay: 0.18, sustain: 0 } }).connect(bp);
-		return { trigger: (_, t, _d, v) => clap.triggerAttackRelease(0.1, t, v), dispose: () => (clap.dispose(), bp.dispose()) };
+		return { trigger: (_, t, _d, v) => clap.triggerAttackRelease(0.1, t, v), silence: () => {}, dispose: () => (clap.dispose(), bp.dispose()) };
 	}
 	if (pitch === 56 || pitch === 37) {
 		const m = new Tone.MetalSynth({ envelope: { attack: 0.001, decay: 0.1, release: 0.05 }, harmonicity: 5.1, resonance: 3000 }).connect(out);
 		m.volume.value = -18;
-		return { trigger: (_, t, _d, v) => m.triggerAttackRelease(pitch === 56 ? 560 : 1700, 0.05, t, v), dispose: () => m.dispose() };
+		return { trigger: (_, t, _d, v) => m.triggerAttackRelease(pitch === 56 ? 560 : 1700, 0.05, t, v), silence: () => {}, dispose: () => m.dispose() };
 	}
 	// snare (38, 40) and anything else
 	const body = new Tone.MembraneSynth({ pitchDecay: 0.01, octaves: 2, envelope: { attack: 0.001, decay: 0.12, sustain: 0 } }).connect(out);
@@ -143,51 +187,75 @@ function synthDrum(pitch: number, out: Tone.ToneAudioNode): Voice {
 			body.triggerAttackRelease('G2', 0.1, t, v);
 			snap.triggerAttackRelease(0.15, t, v);
 		},
+		silence: () => {},
 		dispose: () => (body.dispose(), snap.dispose(), hp.dispose())
 	};
 }
 
 function drumVoice(inst: Extract<Instrument, { type: 'drums' }>, out: Tone.ToneAudioNode): Voice {
-	const lanes = new Map<number, Voice>();
-	const players = new Map<number, Tone.Player>();
+	const synthLanes = new Map<number, Voice>();
+	// Sampled lanes: decoded buffer (once loaded) plus a choke limiter per lane.
+	const sampled = new Map<number, { buffer?: Tone.ToneAudioBuffer; limiter: VoiceLimiter }>();
+	let disposed = false;
 	for (const [p, id] of Object.entries(inst.kit)) {
-		const player = new Tone.Player(sampleUrl(id)).connect(out);
-		players.set(Number(p), player);
+		const lane = { buffer: undefined as Tone.ToneAudioBuffer | undefined, limiter: new VoiceLimiter(LIMITS.drumLaneVoices) };
+		sampled.set(Number(p), lane);
+		loadSample(id)
+			.then((b) => {
+				if (!disposed) lane.buffer = b;
+			})
+			.catch((e) => console.warn(`drum sample ${id} failed to load`, e));
 	}
-	const get = (pitch: number): Voice => {
-		const player = players.get(pitch);
-		if (player) {
-			return {
-				trigger: (_, t, _d, v) => {
-					if (!player.loaded) return;
-					player.volume.setValueAtTime(Tone.gainToDb(Math.max(v, 0.01)), t);
-					player.start(t);
-				},
-				dispose: () => player.dispose()
-			};
-		}
-		let v = lanes.get(pitch);
-		if (!v) lanes.set(pitch, (v = synthDrum(pitch, out)));
+	const synthLane = (pitch: number) => {
+		let v = synthLanes.get(pitch);
+		if (!v) synthLanes.set(pitch, (v = synthDrum(pitch, out)));
 		return v;
 	};
+	const silence = (at: number) => sampled.forEach((l) => l.limiter.stopAll(at));
 	return {
-		trigger: (pitch, t, d, v) => get(pitch).trigger(pitch, t, d, v),
+		trigger: (pitch, t, d, vel) => {
+			const lane = sampled.get(pitch);
+			if (!lane) return synthLane(pitch).trigger(pitch, t, d, vel);
+			if (!lane.buffer) return; // still loading
+			lane.limiter.admit(t);
+			lane.limiter.add(playBuffer(lane.buffer, out, t, { gain: Math.max(vel, 0.01) }));
+		},
+		silence,
 		dispose: () => {
-			lanes.forEach((l) => l.dispose());
-			players.forEach((p) => p.dispose());
+			disposed = true;
+			silence(Tone.now());
+			synthLanes.forEach((l) => l.dispose());
 		}
 	};
 }
 
 function samplerVoice(inst: Extract<Instrument, { type: 'sampler' }>, out: Tone.ToneAudioNode): Voice {
-	const sampler = new Tone.Sampler({ urls: { [midiToName(inst.rootPitch)]: sampleUrl(inst.sampleId) }, release: 0.05 }).connect(out);
+	let buffer: Tone.ToneAudioBuffer | undefined;
+	let disposed = false;
+	const limiter = new VoiceLimiter(LIMITS.samplerVoices);
+	loadSample(inst.sampleId)
+		.then((b) => {
+			if (!disposed) buffer = b;
+		})
+		.catch((e) => console.warn(`sample ${inst.sampleId} failed to load`, e));
 	return {
 		trigger: (pitch, t, dur, vel) => {
-			if (!sampler.loaded) return;
-			if (inst.mode === 'sustain') sampler.triggerAttackRelease(midiToFreq(pitch), dur, t, vel);
-			else sampler.triggerAttack(midiToFreq(pitch), t, vel);
+			if (!buffer) return; // still loading
+			limiter.admit(t);
+			limiter.add(
+				playBuffer(buffer, out, t, {
+					rate: Math.pow(2, (pitch - inst.rootPitch) / 12),
+					gain: Math.max(vel, 0.01),
+					sustain: inst.mode === 'sustain',
+					noteSec: dur
+				})
+			);
 		},
-		dispose: () => sampler.dispose()
+		silence: (at) => limiter.stopAll(at),
+		dispose: () => {
+			disposed = true;
+			limiter.stopAll(Tone.now());
+		}
 	};
 }
 
@@ -306,12 +374,20 @@ export class AudioEngine {
 
 	pause() {
 		Tone.getTransport().pause();
+		this.silenceAll();
 	}
 
 	stop() {
 		const t = Tone.getTransport();
 		t.stop();
 		t.ticks = 0;
+		this.silenceAll();
+	}
+
+	/** Cut ringing notes and samples so nothing keeps sounding once the transport stops. */
+	private silenceAll() {
+		const now = Tone.now();
+		for (const ch of this.channels.values()) ch.voice.silence(now);
 	}
 
 	get playing() {
@@ -334,11 +410,11 @@ export class AudioEngine {
 	/** Preview a sample from the library without adding it to a track. */
 	async previewSample(id: string) {
 		await this.start();
-		const p = new Tone.Player(sampleUrl(id)).connect(this.master!);
-		await Tone.loaded();
-		p.onstop = () => p.dispose();
-		p.start();
+		const buffer = await loadSample(id);
+		this.previewing?.stop(Tone.now());
+		this.previewing = playBuffer(buffer, this.master!, Tone.now() + 0.01, { gain: 0.9 });
 	}
+	private previewing?: PlayingVoice;
 
 	dispose() {
 		this.stop();

@@ -175,7 +175,7 @@ export const tools: ToolDef[] = [
 		description: `Add a track. Instrument types:
 - {"type":"synth","preset":one of ${SYNTH_PRESETS.join('|')}, optional oscillator sine|square|sawtooth|triangle, attack/decay/sustain/release (seconds, sustain 0-1), cutoff (Hz)}
 - {"type":"drums","kit":{}} uses built-in synth drums; map GM pitches to sample ids with assign_sample
-- {"type":"sampler","sampleId":"...","rootPitch":60,"mode":"oneshot"|"sustain"} plays one sample at different pitches
+- {"type":"sampler","sampleId":"...","rootPitch":60,"mode":"oneshot"|"sustain"} plays one sample at different pitches. Use a single short note (ideally under 5s) recorded at rootPitch, not a phrase or long recording; "sustain" stops each sound at the end of its note, "oneshot" lets it ring (capped at 6s)
 Returns the new track id.`,
 		inputSchema: z.object({
 			projectId,
@@ -445,7 +445,8 @@ Replaces existing notes on the given lanes within the written range unless mode 
 	defineTool({
 		name: 'search_online_samples',
 		description: `Search Freesound (600k+ Creative Commons sounds) for samples that fit the song.
-kind "one-shot" for single hits (kick, snare, stab, vocal chop); "loop" for loops (with projectId, filtered to the song's tempo).
+kind "one-shot" for single hits (kick, snare, stab, vocal chop) and for single notes to play on a sampler track (e.g. "piano C4 note", maxDuration 5); "loop" for loops (with projectId, filtered to the song's tempo).
+Check duration: long recordings make poor instruments (playback trims samples to 30s and one-shots to 6s).
 Use short, concrete queries: "808 kick", "vinyl crackle", "rhodes chord", "lofi drum loop". Set matchKey for melodic loops.
 licence "commercial" excludes NonCommercial sounds; "cc0" needs no credit at all.
 Results include id, name, author, licence, duration, bpm, key and a preview URL. Then call add_online_sample to put one in the library.`,
@@ -526,5 +527,6 @@ You compose by calling tools that edit the song; you cannot produce raw audio.
 - Prefer real samples over the built-in synths where they suit the genre. Check the user's library first (list_samples).
   If nothing fits, use search_online_samples (pass projectId so loops match the tempo), pick the best match,
   add_online_sample it, then assign_sample it to a drum lane or a sampler track. Say what you picked and its licence.
+- For pitched sampler tracks pick one clean, short note (under ~5s), not a melody or long recording; use mode "sustain" for strings and pads.
 - Mention when a chosen sound is "Attribution" (needs credit) or "NonCommercial" (not for release).
 - Keep replies short: say what you made and suggest one or two tweaks.`;
